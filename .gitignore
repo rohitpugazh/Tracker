@@ -1,0 +1,62 @@
+﻿# =============================================================================
+# Python / Backend
+# =============================================================================
+
+# Virtual environment -- contains all installed packages (large, machine-specific)
+backend/venv/
+
+# Byte-compiled files Python generates automatically (not needed in git)
+__pycache__/
+*.py[cod]
+
+# Local SQLite database file (used during development before PostgreSQL)
+*.db
+*.sqlite3
+
+# Environment variables file -- may contain secrets like DB passwords, API keys
+.env
+.env.*
+
+# Alembic runtime files
+*.pyc
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+
+# =============================================================================
+# Node.js / Frontend
+# =============================================================================
+
+# Installed packages folder -- restored via `npm install`, never commit this
+frontend/node_modules/
+
+# Vite production build output
+frontend/dist/
+
+# =============================================================================
+# OS-generated files
+# =============================================================================
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# =============================================================================
+# Editor / IDE
+# =============================================================================
+
+# VSCode and Cursor workspace settings (optional: remove if you want to share settings)
+.vscode/
+.idea/
+
+# =============================================================================
+# Logs & temp files
+# =============================================================================
+
+*.log
+*.tmp
