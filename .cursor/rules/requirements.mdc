@@ -1,0 +1,65 @@
+﻿---
+description: Product requirements for the Calorie Tracker application
+alwaysApply: true
+---
+
+# Calorie Tracker — Product Requirements
+
+## Overview
+A single-user calorie and macro tracking web app.
+Backend: FastAPI + SQLAlchemy + PostgreSQL. Frontend: React + TypeScript + Vite + Tailwind.
+
+---
+
+## Goal Profiles
+- Named profiles (e.g. "Cutting", "Maintenance", "Bulking") with daily targets for: calories, protein, carbs, fat, fiber
+- One profile is active at a time; drives the daily delta display
+- Full CRUD
+
+---
+
+## Recipes
+A reusable meal-prep template — the same meal made in bulk with a fixed number of servings.
+- Fields: name, description, total_servings, macros per serving (calories, protein, carbs, fat, fiber)
+- Ingredients field: plain text box — paste a raw ingredient list or a recipe URL (stored as-is for future AI use)
+- Full CRUD
+
+---
+
+## Meal Log
+Records what the user ate on a given day.
+- Fields: date, time (auto-filled to now, editable), meal_type (Breakfast / Lunch / Dinner / Snacks)
+- Two entry modes:
+  - From recipe: select a recipe + number of servings; macros calculated automatically then stored
+  - Manual: enter name + macros per serving + quantity
+- Macros are always stored directly on the log entry (not referenced from the recipe) to preserve history if a recipe is later edited
+- Full CRUD
+
+---
+
+## Daily View
+- Calendar date picker to select any day
+- Meals grouped by meal type (Breakfast / Lunch / Dinner / Snacks)
+- Running macro totals for the day
+- Delta display: consumed vs. goal target for each macro
+
+---
+
+## History
+- All past days accessible via the calendar; no data ever deleted automatically
+
+---
+
+## Data Model (summary)
+
+| Table        | Key fields                                                                 |
+|--------------|----------------------------------------------------------------------------|
+| GoalProfile  | id, name, is_active, cal/protein/carbs/fat/fiber targets                   |
+| Recipe       | id, name, description, total_servings, macros per serving, ingredients_raw, ingredients_url |
+| MealLog      | id, date, time, meal_type, recipe_id (nullable FK), name, servings, stored macros |
+
+---
+
+## Backlog (future work)
+- **Copy day**: copy all meals from a past day to today (or any other day)
+- **AI Macro Calculator**: given the ingredients text field content (raw list or URL), an AI agent parses ingredients and auto-fills macros per serving on the recipe
