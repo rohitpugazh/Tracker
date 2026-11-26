@@ -7,16 +7,61 @@ For each resource we define three schemas:
   - Response : what we send back, including DB-generated fields like id
 
 Pydantic validates incoming data automatically -- if a required field is
-missing or has the wrong type, FastAPI returns a clear 400 error before
+missing or has the wrong type, FastAPI returns a clear 422 error before
 our code even runs.
+
+Note: we import the datetime module as `dt` (rather than `from datetime
+import date`) because several schemas have a field literally called `date`
+or `time`. Writing `date: date` makes the field name shadow the type, which
+Pydantic can trip over on newer Python versions.
 """
 
-from datetime import date, datetime, time
-from typing import Optional
+import datetime as dt
+from typing import Annotated, ClassVar, Optional
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from .models import MealType
+
+
+# ---------------------------------------------------------------------------
+# Reusable field types
+# ---------------------------------------------------------------------------
+
+# Calories and grams can be zero (e.g. 0 g fiber) but never negative.
+NonNegative = Annotated[float, Field(ge=0)]
+
+# Servings must be a real amount -- 0 servings would make no sense and
+# would break the per-serving maths.
+Positive = Annotated[float, Field(gt=0)]
+
+# Names are trimmed and must contain at least one character.
+ShortName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Url = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+
+
+class PartialUpdate(BaseModel):
+    """
+    Base class for PATCH schemas.
+
+    Every field is optional so the client can send only what changed. But a
+    client must not send an explicit `null` for a column that the database
+    requires (e.g. {"name": null}) -- that would crash on commit. Subclasses
+    list the columns that genuinely may be cleared in `nullable_fields`.
+    """
+
+    nullable_fields: ClassVar[frozenset[str]] = frozenset()
+
+    @model_validator(mode="after")
+    def reject_nulls_for_required_columns(self):
+        bad = sorted(
+            f for f in self.model_fields_set
+            if getattr(self, f) is None and f not in self.nullable_fields
+        )
+        if bad:
+            raise ValueError(f"These fields cannot be null: {', '.join(bad)}")
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -24,22 +69,22 @@ from .models import MealType
 # ---------------------------------------------------------------------------
 
 class GoalProfileCreate(BaseModel):
-    name: str
-    cal_target: float
-    protein_target: float
-    carbs_target: float
-    fat_target: float
-    fiber_target: float
+    name: ShortName
+    cal_target: NonNegative
+    protein_target: NonNegative
+    carbs_target: NonNegative
+    fat_target: NonNegative
+    fiber_target: NonNegative
 
 
-class GoalProfileUpdate(BaseModel):
+class GoalProfileUpdate(PartialUpdate):
     """All fields optional -- only the ones sent will be updated."""
-    name: Optional[str] = None
-    cal_target: Optional[float] = None
-    protein_target: Optional[float] = None
-    carbs_target: Optional[float] = None
-    fat_target: Optional[float] = None
-    fiber_target: Optional[float] = None
+    name: Optional[ShortName] = None
+    cal_target: Optional[NonNegative] = None
+    protein_target: Optional[NonNegative] = None
+    carbs_target: Optional[NonNegative] = None
+    fat_target: Optional[NonNegative] = None
+    fiber_target: Optional[NonNegative] = None
 
 
 class GoalProfileResponse(GoalProfileCreate):
@@ -54,34 +99,39 @@ class GoalProfileResponse(GoalProfileCreate):
 # ---------------------------------------------------------------------------
 
 class RecipeCreate(BaseModel):
-    name: str
+    name: Name
     description: Optional[str] = None
-    total_servings: float
-    cal_per_serving: float
-    protein_per_serving: float
-    carbs_per_serving: float
-    fat_per_serving: float
-    fiber_per_serving: float
+    total_servings: Positive
+    cal_per_serving: NonNegative
+    protein_per_serving: NonNegative
+    carbs_per_serving: NonNegative
+    fat_per_serving: NonNegative
+    fiber_per_serving: NonNegative
     ingredients_raw: Optional[str] = None
-    ingredients_url: Optional[str] = None
+    ingredients_url: Optional[Url] = None
 
 
-class RecipeUpdate(BaseModel):
-    name: Optional[str] = None
+class RecipeUpdate(PartialUpdate):
+    # These text fields may be cleared by sending null.
+    nullable_fields: ClassVar[frozenset[str]] = frozenset(
+        {"description", "ingredients_raw", "ingredients_url"}
+    )
+
+    name: Optional[Name] = None
     description: Optional[str] = None
-    total_servings: Optional[float] = None
-    cal_per_serving: Optional[float] = None
-    protein_per_serving: Optional[float] = None
-    carbs_per_serving: Optional[float] = None
-    fat_per_serving: Optional[float] = None
-    fiber_per_serving: Optional[float] = None
+    total_servings: Optional[Positive] = None
+    cal_per_serving: Optional[NonNegative] = None
+    protein_per_serving: Optional[NonNegative] = None
+    carbs_per_serving: Optional[NonNegative] = None
+    fat_per_serving: Optional[NonNegative] = None
+    fiber_per_serving: Optional[NonNegative] = None
     ingredients_raw: Optional[str] = None
-    ingredients_url: Optional[str] = None
+    ingredients_url: Optional[Url] = None
 
 
 class RecipeResponse(RecipeCreate):
     id: int
-    created_at: datetime
+    created_at: dt.datetime
 
     model_config = {"from_attributes": True}
 
@@ -89,25 +139,32 @@ class RecipeResponse(RecipeCreate):
 # ---------------------------------------------------------------------------
 # Meal Log
 # ---------------------------------------------------------------------------
+#
+# The macro fields on a meal log (calories, protein, ...) are always the
+# TOTAL for the entry -- i.e. already multiplied by `servings`. That is true
+# for what you send and for what you get back, so the API is symmetric.
+#
+# (The frontend's manual-entry form asks for macros *per serving* plus a
+# quantity, and multiplies them before sending.)
 
 class MealLogCreate(BaseModel):
-    date: date
-    time: Optional[time] = None     # defaults to current time in the router
+    date: dt.date
+    time: Optional[dt.time] = None     # defaults to current time in the router
     meal_type: MealType
-    servings: float = 1.0
+    servings: Positive = 1.0
 
     # --- Recipe mode ---
     # Provide recipe_id and the router will look up + calculate macros.
     recipe_id: Optional[int] = None
 
     # --- Manual mode ---
-    # Provide name + all macro values directly.
-    name: Optional[str] = None
-    calories: Optional[float] = None
-    protein: Optional[float] = None
-    carbs: Optional[float] = None
-    fat: Optional[float] = None
-    fiber: Optional[float] = None
+    # Provide name + all macro values (totals for this entry) directly.
+    name: Optional[Name] = None
+    calories: Optional[NonNegative] = None
+    protein: Optional[NonNegative] = None
+    carbs: Optional[NonNegative] = None
+    fat: Optional[NonNegative] = None
+    fiber: Optional[NonNegative] = None
 
     @model_validator(mode="after")
     def check_entry_mode(self) -> "MealLogCreate":
@@ -131,24 +188,29 @@ class MealLogCreate(BaseModel):
         return self
 
 
-class MealLogUpdate(BaseModel):
-    """Partial update -- any subset of fields may be sent."""
-    date: Optional[date] = None
-    time: Optional[time] = None
+class MealLogUpdate(PartialUpdate):
+    """
+    Partial update -- any subset of fields may be sent.
+
+    If `servings` changes, the router scales every macro field you did NOT
+    send proportionally (2 -> 3 servings multiplies them by 1.5).
+    """
+    date: Optional[dt.date] = None
+    time: Optional[dt.time] = None
     meal_type: Optional[MealType] = None
-    name: Optional[str] = None
-    servings: Optional[float] = None
-    calories: Optional[float] = None
-    protein: Optional[float] = None
-    carbs: Optional[float] = None
-    fat: Optional[float] = None
-    fiber: Optional[float] = None
+    name: Optional[Name] = None
+    servings: Optional[Positive] = None
+    calories: Optional[NonNegative] = None
+    protein: Optional[NonNegative] = None
+    carbs: Optional[NonNegative] = None
+    fat: Optional[NonNegative] = None
+    fiber: Optional[NonNegative] = None
 
 
 class MealLogResponse(BaseModel):
     id: int
-    date: date
-    time: time
+    date: dt.date
+    time: dt.time
     meal_type: MealType
     recipe_id: Optional[int]
     name: str
@@ -158,7 +220,7 @@ class MealLogResponse(BaseModel):
     carbs: float
     fat: float
     fiber: float
-    created_at: datetime
+    created_at: dt.datetime
 
     model_config = {"from_attributes": True}
 
@@ -189,8 +251,18 @@ class MacroDeltas(BaseModel):
 
 
 class DailySummary(BaseModel):
-    date: date
+    date: dt.date
     meals: list[MealLogResponse]
     totals: MacroTotals
     goal: Optional[MacroTotals]    # None when no profile is active
+    goal_name: Optional[str] = None  # name of the active profile, if any
     deltas: Optional[MacroDeltas]  # None when no profile is active
+
+
+class DayTotals(MacroTotals):
+    """
+    One row of the calendar overview: the totals for a single day that has
+    at least one logged entry. Used to mark days with data on the calendar.
+    """
+    date: dt.date
+    entries: int

@@ -10,7 +10,7 @@ Endpoints:
 
 The POST endpoint supports two modes:
   Recipe mode  -- supply recipe_id + servings; macros are calculated automatically.
-  Manual mode  -- supply name + all five macro values directly.
+  Manual mode  -- supply name + all five macro values (entry totals) directly.
 """
 
 from datetime import date, datetime
@@ -24,6 +24,9 @@ from ..models import MealLog, Recipe
 from ..schemas import MealLogCreate, MealLogUpdate, MealLogResponse
 
 router = APIRouter(prefix="/meal-logs", tags=["Meal Logs"])
+
+# The nutrition columns stored on every log row (totals for the entry).
+MACRO_FIELDS = ("calories", "protein", "carbs", "fat", "fiber")
 
 
 @router.get("/", response_model=list[MealLogResponse])
@@ -54,7 +57,8 @@ def create_meal_log(payload: MealLogCreate, db: Session = Depends(get_db)):
 
     Manual mode  (no recipe_id):
       The Pydantic schema already validates that name + all macros are present,
-      so the router can store them directly.
+      so the router can store them directly. The macros sent are the totals
+      for the entry (the UI multiplies per-serving values by the quantity).
     """
     data = payload.model_dump()
 
@@ -99,14 +103,26 @@ def update_meal_log(
     """
     Partially update a meal log entry.
     For example, you can correct the calorie count without touching any other field.
-    Note: changing servings here does NOT recalculate macros from the recipe --
-    you must supply the updated macro values explicitly if you change servings.
+
+    Changing servings rescales the entry's stored macros proportionally
+    (2 -> 3 servings multiplies them by 1.5). Any macro you send explicitly in
+    the same request wins over the scaled value. Scaling uses the snapshot on
+    the log row, never the current recipe, so editing a recipe later still
+    can't change history.
     """
     log = db.get(MealLog, log_id)
     if not log:
         raise HTTPException(status_code=404, detail="Meal log entry not found")
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+
+    if "servings" in updates and log.servings > 0:
+        factor = updates["servings"] / log.servings
+        for field in MACRO_FIELDS:
+            if field not in updates:
+                updates[field] = getattr(log, field) * factor
+
+    for field, value in updates.items():
         setattr(log, field, value)
 
     db.commit()

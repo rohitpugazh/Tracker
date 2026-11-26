@@ -7,13 +7,18 @@ related rows in Python without writing SQL joins manually.
 """
 
 import enum
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from typing import Optional
 
 from sqlalchemy import Date, Enum, Float, ForeignKey, String, Text, Time
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
+
+
+def utcnow() -> datetime:
+    """Current UTC time as a naive datetime (datetime.utcnow is deprecated)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +97,7 @@ class Recipe(Base):
     ingredients_raw: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     ingredients_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
     # One recipe can appear in many meal log entries.
     meal_logs: Mapped[list["MealLog"]] = relationship("MealLog", back_populates="recipe")
@@ -144,7 +149,7 @@ class MealLog(Base):
     fat: Mapped[float] = mapped_column(Float, nullable=False)
     fiber: Mapped[float] = mapped_column(Float, nullable=False)
 
-    created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
     # Navigation back to the source recipe (may be None for manual entries).
     recipe: Mapped[Optional["Recipe"]] = relationship("Recipe", back_populates="meal_logs")
